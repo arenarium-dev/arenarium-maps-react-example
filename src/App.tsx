@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import reactLogo from "./assets/react.svg";
 import "./App.css";
 
-import { MapManager, type MapMarkerData } from "@arenarium/maps";
+import { MapManager, type MapMarkerProperties } from "@arenarium/maps";
 import {
     MaplibreProvider,
     MaplibreLightStyle,
@@ -74,9 +74,9 @@ function App() {
     const mapManager = useRef<MapManager>(null);
     const map = useRef<maplibregl.Map>(null);
 
-    const [mapMarkers, setMapMarkers] = useState<MapMarkerData[]>([]);
+    const [mapMarkers, setMapMarkers] = useState<MapMarkerProperties[]>([]);
 
-    const markerRefs = useRef<MapMarkerData[]>([]);
+    const markerRefs = useRef<MapMarkerProperties[]>([]);
     const pinRefs = useRef<(HTMLDivElement | null)[]>([]);
     const tooltipRefs = useRef<(HTMLDivElement | null)[]>([]);
     const popupRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -106,7 +106,24 @@ function App() {
 
     useEffect(() => {
         if (!mapMarkers.length) return;
-        console.log("Updating markers", mapMarkers);
+        console.log("Updating markers", mapMarkers.length);
+
+        // Attach DOM elements now that refs are populated after render
+        mapMarkers.forEach((marker, index) => {
+            const pinEl = pinRefs.current[index];
+            const tooltipEl = tooltipRefs.current[index];
+            const popupEl = popupRefs.current[index];
+
+            if (pinEl && marker.pin) marker.pin.element = pinEl;
+            if (tooltipEl) {
+                tooltipEl.addEventListener("click", (e) =>
+                    onTooltipClick(e, marker.id),
+                );
+                marker.tooltip.element = tooltipEl;
+            }
+            if (popupEl && marker.popup) marker.popup.element = popupEl;
+        });
+
         mapManager.current?.updateMarkers(mapMarkers);
     }, [mapMarkers]);
 
@@ -114,7 +131,7 @@ function App() {
         console.log("Updating markers", mapManager.current);
         if (!map.current) return;
         const bounds = map.current.getBounds();
-        const markers = new Array<MapMarkerData>();
+        const markers = new Array<MapMarkerProperties>();
 
         const centers = [
             { lat: 51.505, lng: -0.09 },
@@ -157,39 +174,32 @@ function App() {
                 lat: lat,
                 lng: lng,
                 tooltip: {
-                    style: {
-                        dimensions: {
-                            height: 64,
-                            width: 96,
-                            margin: 8,
-                            radius: 12,
-                        },
+                    dimensions: {
+                        height: 64,
+                        width: 96,
+                        padding: 8,
                     },
-                    body: getTooltipBody,
+                    style: {
+                        radius: 12,
+                    },
                 },
                 pin: {
-                    style: {
-                        dimensions: {
-                            height: 16,
-                            width: 16,
-                            padding: 2,
-                            radius: 8,
-                        },
+                    dimensions: {
+                        radius: 8,
+                        stroke: 2,
                     },
-                    body: getPinBody,
                 },
                 popup: {
-                    style: {
-                        dimensions: {
-                            height: 128,
-                            width: 156,
-                            margin: 8,
-                            radius: 16,
-                        },
+                    dimensions: {
+                        height: 128,
+                        width: 156,
+                        padding: 8,
                     },
-                    body: getPopupBody,
+                    style: {
+                        radius: 16,
+                    },
                 },
-            });
+            } as MapMarkerProperties);
         }
 
         pinRefs.current = new Array(markers.length).fill(null);
@@ -203,28 +213,6 @@ function App() {
     const onRemove = () => {
         if (!mapManager.current) return;
         mapManager.current.removeMarkers();
-    };
-
-    const getPinBody = async (id: string) => {
-        const index = markerRefs.current.findIndex((m) => m.id === id);
-        const element = pinRefs.current[index];
-        if (!element) throw new Error("Pin element not found");
-        return element;
-    };
-
-    const getTooltipBody = async (id: string) => {
-        const index = markerRefs.current.findIndex((m) => m.id === id);
-        const element = tooltipRefs.current[index];
-        if (!element) throw new Error("Tooltip element not found");
-        element.addEventListener("click", (e) => onTooltipClick(e, id));
-        return element;
-    };
-
-    const getPopupBody = async (id: string) => {
-        const index = markerRefs.current.findIndex((m) => m.id === id);
-        const element = popupRefs.current[index];
-        if (!element) throw new Error("Popup element not found");
-        return element;
     };
 
     const onTooltipClick = (event: Event, id: string) => {
