@@ -8,10 +8,7 @@ import {
     MaplibreProvider,
     MaplibreLightStyle,
 } from "@arenarium/maps-integration-maplibre";
-import "@arenarium/maps/style.css";
-
-import maplibregl from "maplibre-gl";
-import "maplibre-gl/dist/maplibre-gl.css";
+import "@arenarium/maps-integration-maplibre/main.css";
 
 function Pin() {
     return (
@@ -57,6 +54,7 @@ function Popup({ id }: { id: string }) {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
+                gap: "8px",
                 fontSize: 24,
                 fontWeight: "bold",
             }}
@@ -85,23 +83,19 @@ function App() {
         if (map.current) return; // initialize map only once
         if (mapContainer.current == null) return;
 
-        const mapProvider = new MaplibreProvider(
-            maplibregl.Map,
-            maplibregl.Marker,
-            {
-                container: mapContainer.current,
-                style: MaplibreLightStyle,
-                center: { lat: 51.505, lng: -0.09 },
-                zoom: 8,
-            },
-        );
-
-        MapManager.create(import.meta.env.VITE_API_KEY, mapProvider).then(
-            (m) => {
-                mapManager.current = m;
-                map.current = mapProvider.getMap();
-            },
-        );
+        MaplibreProvider.create({
+            container: mapContainer.current,
+            style: MaplibreLightStyle,
+            center: { lat: 51.505, lng: -0.09 },
+            zoom: 8,
+        }).then((provider) => {
+            MapManager.create(import.meta.env.VITE_API_KEY, provider).then(
+                (manager) => {
+                    mapManager.current = manager;
+                    map.current = provider.getMap();
+                },
+            );
+        });
     }, []);
 
     useEffect(() => {
@@ -170,7 +164,7 @@ function App() {
 
             markers.push({
                 id: i.toString(),
-                rank: i,
+                rank: i + 1,
                 lat: lat,
                 lng: lng,
                 tooltip: {
