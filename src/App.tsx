@@ -3,7 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import reactLogo from "./assets/react.svg";
 import "./App.css";
 
-import { MapManager, type MapMarkerProperties } from "@arenarium/maps";
+import {
+    MapLibrary,
+    type MapManager,
+    type MapMarkerOptions,
+} from "@arenarium/maps";
 import {
     MaplibreProvider,
     MaplibreLightStyle,
@@ -70,32 +74,37 @@ function Popup({ id }: { id: string }) {
 function App() {
     const mapContainer = useRef<HTMLDivElement>(null);
     const mapManager = useRef<MapManager>(null);
-    const map = useRef<maplibregl.Map>(null);
+    const mapProvider = useRef<MaplibreProvider>(null);
 
-    const [mapMarkers, setMapMarkers] = useState<MapMarkerProperties[]>([]);
+    const [mapMarkers, setMapMarkers] = useState<MapMarkerOptions[]>([]);
 
-    const markerRefs = useRef<MapMarkerProperties[]>([]);
+    const markerRefs = useRef<MapMarkerOptions[]>([]);
     const pinRefs = useRef<(HTMLDivElement | null)[]>([]);
     const tooltipRefs = useRef<(HTMLDivElement | null)[]>([]);
     const popupRefs = useRef<(HTMLDivElement | null)[]>([]);
 
     useEffect(() => {
-        if (map.current) return; // initialize map only once
+        if (mapProvider.current) return; // initialize map only once
         if (mapContainer.current == null) return;
+        const container = mapContainer.current;
 
-        MaplibreProvider.create({
-            container: mapContainer.current,
-            style: MaplibreLightStyle,
-            center: { lat: 51.505, lng: -0.09 },
-            zoom: 8,
-        }).then((provider) => {
-            MapManager.create(import.meta.env.VITE_API_KEY, provider).then(
-                (manager) => {
-                    mapManager.current = manager;
-                    map.current = provider.getMap();
-                },
+        (async () => {
+            const library = await MapLibrary.load(import.meta.env.VITE_API_KEY);
+            const provider = await MaplibreProvider.create({
+                container,
+                style: MaplibreLightStyle,
+                center: { lat: 51.505, lng: -0.09 },
+                zoom: 8,
+            });
+            const handle = await library.provider.adapt(provider);
+            const manager = await library.manager.create(handle);
+            manager.on("marker_click", ({ id }) =>
+                console.log("Tooltip clicked", id),
             );
-        });
+
+            mapProvider.current = provider;
+            mapManager.current = manager;
+        })();
     }, []);
 
     useEffect(() => {
@@ -109,23 +118,18 @@ function App() {
             const popupEl = popupRefs.current[index];
 
             if (pinEl && marker.pin) marker.pin.element = pinEl;
-            if (tooltipEl) {
-                tooltipEl.addEventListener("click", (e) =>
-                    onTooltipClick(e, marker.id),
-                );
-                marker.tooltip.element = tooltipEl;
-            }
+            if (tooltipEl) marker.tooltip.element = tooltipEl;
             if (popupEl && marker.popup) marker.popup.element = popupEl;
         });
 
-        mapManager.current?.updateMarkers(mapMarkers);
+        mapManager.current?.insertMarkers(mapMarkers);
     }, [mapMarkers]);
 
     const onUpdate = async () => {
         console.log("Updating markers", mapManager.current);
-        if (!map.current) return;
-        const bounds = map.current.getBounds();
-        const markers = new Array<MapMarkerProperties>();
+        if (!mapProvider.current) return;
+        const bounds = mapProvider.current.getBounds();
+        const markers = new Array<MapMarkerOptions>();
 
         const centers = [
             { lat: 51.505, lng: -0.09 },
@@ -154,10 +158,10 @@ function App() {
             const lat = center.lat + distance * (-1 + random() * 2);
             const lng = center.lng + distance * (-1 + random() * 2);
             if (
-                lat < bounds._sw.lat ||
-                bounds._ne.lat < lat ||
-                lng < bounds._sw.lng ||
-                bounds._ne.lng < lng
+                lat < bounds.sw.lat ||
+                bounds.ne.lat < lat ||
+                lng < bounds.sw.lng ||
+                bounds.ne.lng < lng
             )
                 continue;
             if (cnt++ >= limit) break;
@@ -169,9 +173,9 @@ function App() {
                 lng: lng,
                 tooltip: {
                     dimensions: {
-                        height: 64,
-                        width: 96,
+                        size: { height: 64, width: 96 },
                         padding: 8,
+                        margin: 8,
                     },
                     style: {
                         radius: 12,
@@ -185,15 +189,14 @@ function App() {
                 },
                 popup: {
                     dimensions: {
-                        height: 128,
-                        width: 156,
+                        size: { height: 128, width: 156 },
                         padding: 8,
                     },
                     style: {
                         radius: 16,
                     },
                 },
-            } as MapMarkerProperties);
+            } as MapMarkerOptions);
         }
 
         pinRefs.current = new Array(markers.length).fill(null);
@@ -206,13 +209,7 @@ function App() {
 
     const onRemove = () => {
         if (!mapManager.current) return;
-        mapManager.current.removeMarkers();
-    };
-
-    const onTooltipClick = (event: Event, id: string) => {
-        console.log("Tooltip clicked", id);
-        event.stopPropagation();
-        mapManager.current?.showPopup(id);
+        mapManager.current.clearMarkers();
     };
 
     return (
