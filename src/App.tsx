@@ -1,267 +1,187 @@
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-
-import reactLogo from "./assets/react.svg";
-import "./App.css";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
-    MapLibrary,
-    type MapManager,
-    type MapMarkerOptions,
-} from "@arenarium/maps";
-import {
-    MaplibreProvider,
-    MaplibreLightStyle,
-} from "@arenarium/maps-integration-maplibre";
+    DEFAULT_SETTINGS,
+    ExampleMap,
+    type MarkerSettings,
+} from "./lib/library";
 import "@arenarium/maps-integration-maplibre/main.css";
+import styles from "./App.module.css";
 
-const PIN = { radius: 8, stroke: 2 };
-const TOOLTIP = { width: 96, height: 64, radius: 12 };
-const POPUP = { width: 156, height: 128, radius: 16 };
-
-type MapBounds = ReturnType<MaplibreProvider["getBounds"]>;
-
-type MarkerPoint = { id: string; rank: number; lat: number; lng: number };
-
-/** Detached DOM nodes that the map manager places on the map and React renders into with portals. */
-type MarkerElements = {
-    pin: HTMLDivElement;
-    tooltip: HTMLDivElement;
-    popup: HTMLDivElement;
-};
-
-type Marker = MarkerPoint & { elements: MarkerElements };
-
-type MapState = { provider: MaplibreProvider; manager: MapManager };
-
-function Pin() {
-    return (
-        <div
-            style={{
-                width: PIN.radius * 2,
-                height: PIN.radius * 2,
-                borderRadius: PIN.radius,
-                backgroundColor: "blue",
-            }}
-        />
-    );
-}
-
-function Tooltip({ id }: { id: string }) {
-    return (
-        <div
-            style={{
-                width: TOOLTIP.width,
-                height: TOOLTIP.height,
-                borderRadius: TOOLTIP.radius,
-                backgroundColor: "white",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: 24,
-                fontWeight: "bold",
-            }}
-        >
-            {id}
-        </div>
-    );
-}
-
-function Popup({ id }: { id: string }) {
-    return (
-        <div
-            style={{
-                width: POPUP.width,
-                height: POPUP.height,
-                borderRadius: POPUP.radius,
-                backgroundColor: "white",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "8px",
-                fontSize: 24,
-                fontWeight: "bold",
-            }}
-        >
-            <a href="https://react.dev" target="_blank">
-                <img src={reactLogo} className="logo react" alt="React logo" />
-            </a>
-            <div>{id}</div>
-        </div>
-    );
-}
-
-function MarkerPortals({ marker }: { marker: Marker }) {
-    return (
-        <>
-            {createPortal(<Pin />, marker.elements.pin)}
-            {createPortal(<Tooltip id={marker.id} />, marker.elements.tooltip)}
-            {createPortal(<Popup id={marker.id} />, marker.elements.popup)}
-        </>
-    );
-}
-
-const CENTERS = [
-    { lat: 51.505, lng: -0.09 },
-    { lat: 45, lng: 22 },
-    { lat: 52.52, lng: 13.409 },
-    { lat: 48.8566, lng: 2.3522 },
-];
-
-/** Generates the same pseudo-random markers on each call and keeps the ones inside the bounds. */
-function generateMarkers(bounds: MapBounds): MarkerPoint[] {
-    const radius = 10;
-    const count = 64;
-    const limit = 64;
-
-    let seed = 1;
-    const random = () => {
-        seed = (seed * 16807) % 2147483647;
-        return seed / 2147483647;
-    };
-
-    const points: MarkerPoint[] = [];
-    for (let i = 0; i < count && points.length < limit; i++) {
-        const index = Math.floor(random() * count);
-        const distance = radius / (count - index);
-        const center = CENTERS[index % CENTERS.length];
-
-        const lat = center.lat + distance * (-1 + random() * 2);
-        const lng = center.lng + distance * (-1 + random() * 2);
-        if (lat < bounds.sw.lat || bounds.ne.lat < lat) continue;
-        if (lng < bounds.sw.lng || bounds.ne.lng < lng) continue;
-
-        points.push({ id: i.toString(), rank: i + 1, lat, lng });
-    }
-    return points;
-}
-
-function createMarkerElements(): MarkerElements {
-    return {
-        pin: document.createElement("div"),
-        tooltip: document.createElement("div"),
-        popup: document.createElement("div"),
-    };
-}
-
-function toMarkerOptions(marker: Marker): MapMarkerOptions {
-    return {
-        id: marker.id,
-        rank: marker.rank,
-        lat: marker.lat,
-        lng: marker.lng,
-        pin: {
-            element: marker.elements.pin,
-            dimensions: PIN,
-        },
-        tooltip: {
-            element: marker.elements.tooltip,
-            dimensions: {
-                size: { width: TOOLTIP.width, height: TOOLTIP.height },
-                padding: 8,
-                margin: 8,
-            },
-            style: { radius: TOOLTIP.radius },
-        },
-        popup: {
-            element: marker.elements.popup,
-            dimensions: {
-                size: { width: POPUP.width, height: POPUP.height },
-                padding: 8,
-            },
-            style: { radius: POPUP.radius },
-        },
-    };
-}
+const DEFAULT_AMOUNT = 200;
 
 function App() {
-    const containerRef = useRef<HTMLDivElement>(null);
-    const [map, setMap] = useState<MapState | null>(null);
-    const [markers, setMarkers] = useState<Marker[]>([]);
+    const mapContainer = useRef<HTMLDivElement>(null);
+    const busyRef = useRef(false);
 
-    // Create the map and the manager, and dispose them on unmount.
+    const [example, setExample] = useState<ExampleMap>();
+    const [busy, setBusy] = useState(false);
+    const [count, setCount] = useState(0);
+    const [amount, setAmount] = useState(String(DEFAULT_AMOUNT));
+    const [selected, setSelected] = useState<string>();
+    const [settings, setSettings] = useState<MarkerSettings>(DEFAULT_SETTINGS);
+
+    /** Runs an action on the map, one at a time, and updates the marker count after it. */
+    const run = useCallback(
+        async (map: ExampleMap, action: (map: ExampleMap) => Promise<void>) => {
+            if (busyRef.current) return;
+            busyRef.current = true;
+            setBusy(true);
+            try {
+                await action(map);
+            } catch (error) {
+                console.error(error);
+            } finally {
+                setCount(map.count);
+                setSelected((id) => (id && map.has(id) ? id : undefined));
+                busyRef.current = false;
+                setBusy(false);
+            }
+        },
+        [],
+    );
+
     useEffect(() => {
-        const container = containerRef.current;
-        if (!container) return;
-
         let disposed = false;
-        let provider: MaplibreProvider | null = null;
-        let manager: MapManager | null = null;
-        const dispose = () => {
-            manager?.dispose();
-            provider?.dispose();
-            manager = provider = null;
-        };
+        let created: ExampleMap | undefined;
 
-        (async () => {
-            const library = await MapLibrary.load(import.meta.env.VITE_API_KEY);
-            if (disposed) return;
-
-            provider = await MaplibreProvider.create({
-                container,
-                style: MaplibreLightStyle,
-                center: { lat: 51.505, lng: -0.09 },
-                zoom: 8,
-            });
-            if (disposed) return dispose();
-
-            const handle = await library.provider.adapt(provider);
-            if (disposed) return dispose();
-
-            manager = await library.manager.create(handle);
-            if (disposed) return dispose();
-
-            manager.on("marker_click", ({ id }) =>
-                console.log("Tooltip clicked", id),
-            );
-            setMap({ provider, manager });
-        })().catch(console.error);
+        ExampleMap.create(
+            mapContainer.current!,
+            import.meta.env.VITE_API_KEY,
+            DEFAULT_SETTINGS,
+            (id) => setSelected(id),
+        )
+            .then(async (map) => {
+                if (disposed) return map.dispose();
+                created = map;
+                setExample(map);
+                await run(map, (map) => map.addMarkers(DEFAULT_AMOUNT));
+            })
+            .catch((error) => console.error(error));
 
         return () => {
             disposed = true;
-            dispose();
+            created?.dispose();
         };
-    }, []);
+    }, [run]);
 
-    // Sync the markers to the map after React has rendered their elements.
-    useEffect(() => {
-        if (!map || markers.length === 0) return;
-        map.manager.insertMarkers(markers.map(toMarkerOptions)).catch(console.error);
-    }, [map, markers]);
+    const amountValue = Number(amount);
+    const disabled = !example || busy;
 
-    const onUpdate = () => {
-        if (!map) return;
-
-        const ids = new Set(markers.map((marker) => marker.id));
-        const added = generateMarkers(map.provider.getBounds())
-            .filter((point) => !ids.has(point.id))
-            .map((point) => ({ ...point, elements: createMarkerElements() }));
-
-        if (added.length > 0) setMarkers([...markers, ...added]);
+    const selectRandom = () => {
+        const id = example?.getRandomId();
+        setSelected(id);
+        if (id) example?.showTooltip(id);
     };
 
-    const onRemove = () => {
-        if (!map) return;
-        map.manager
-            .clearMarkers()
-            .then(() => setMarkers([]))
-            .catch(console.error);
+    const setSetting = <K extends keyof MarkerSettings>(
+        key: K,
+        value: MarkerSettings[K],
+    ) => {
+        if (!example) return;
+        const next = { ...settings, [key]: value };
+        setSettings(next);
+        run(example, (map) => map.setSettings(next));
     };
 
     return (
         <>
-            <div className="map" ref={containerRef} />
-            {markers.map((marker) => (
-                <MarkerPortals key={marker.id} marker={marker} />
-            ))}
-            <div className="buttons">
-                <button className="button" onClick={onUpdate} disabled={!map}>
-                    Update Markers
-                </button>
-                <button className="button" onClick={onRemove} disabled={!map}>
-                    Remove Markers
-                </button>
-            </div>
+            <div className={styles.map} ref={mapContainer}></div>
+
+            <aside className={styles.panel}>
+                <header>
+                    <h1>@arenarium/maps</h1>
+                    <p>React + MapLibre example</p>
+                </header>
+
+                <section>
+                    <h2>Markers</h2>
+                    <input
+                        type="number"
+                        min="1"
+                        max="10000"
+                        value={amount}
+                        onChange={(e) => setAmount(e.currentTarget.value)}
+                        disabled={disabled}
+                    />
+                    <div className={styles.row}>
+                        <button
+                            onClick={() =>
+                                example &&
+                                run(example, (map) => map.addMarkers(amountValue))
+                            }
+                            disabled={disabled || !(amountValue > 0)}
+                        >
+                            Add
+                        </button>
+                        <button
+                            onClick={() =>
+                                example && run(example, (map) => map.clearMarkers())
+                            }
+                            disabled={disabled || count === 0}
+                        >
+                            Clear
+                        </button>
+                    </div>
+                </section>
+
+                <section>
+                    <h2>Orientation</h2>
+                    <select
+                        value={settings.orientation}
+                        onChange={(e) =>
+                            setSetting(
+                                "orientation",
+                                e.currentTarget.value as MarkerSettings["orientation"],
+                            )
+                        }
+                        disabled={disabled}
+                    >
+                        <option value="dynamic">Dynamic</option>
+                        <option value="centered">Centered</option>
+                    </select>
+                    <p className={styles.hint}>
+                        How tooltips and popups are placed around markers.
+                    </p>
+                </section>
+
+                <section>
+                    <h2>Select</h2>
+                    <p className={styles.hint}>
+                        {selected ? (
+                            <>
+                                Selected marker <strong>#{selected}</strong>
+                            </>
+                        ) : (
+                            "Click a tooltip to select its marker."
+                        )}
+                    </p>
+                    <button
+                        onClick={selectRandom}
+                        disabled={disabled || count === 0}
+                    >
+                        Random
+                    </button>
+                </section>
+
+                <section>
+                    <h2>Popups</h2>
+                    <div className={styles.row}>
+                        <button
+                            onClick={() => selected && example?.showPopup(selected)}
+                            disabled={!selected || busy}
+                        >
+                            Show popup
+                        </button>
+                        <button
+                            onClick={() => example?.hidePopup()}
+                            disabled={!selected || busy}
+                        >
+                            Hide popup
+                        </button>
+                    </div>
+                </section>
+            </aside>
         </>
     );
 }
